@@ -8,6 +8,7 @@
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 
 const aplicacion = express();
@@ -15,7 +16,10 @@ aplicacion.use(express.json());
 
 /** Ruta al directorio donde Vite genera la interfaz React compilada. */
 const CARPETA_DIST = path.join(__dirname, 'client', 'dist');
-aplicacion.use(express.static(CARPETA_DIST));
+// En Vercel el CDN sirve directamente los archivos estáticos compilados en client/dist.
+if (!process.env.VERCEL) {
+  aplicacion.use(express.static(CARPETA_DIST));
+}
 
 /* ===== Datos iniciales en memoria ===== */
 
@@ -56,7 +60,11 @@ const eventos = [
 /* ===== Persistencia en archivo JSON (sobrevive a reinicios) ===== */
 
 /** Ruta del archivo JSON donde se guardan cultivos, eventos y alertas. */
-const ARCHIVO_BD = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
+const ARCHIVO_BD = process.env.DB_FILE || (
+  process.env.VERCEL
+    ? path.join(os.tmpdir(), 'cosecha-ruta-db.json')
+    : path.join(__dirname, 'data', 'db.json')
+);
 
 /** Colecciones editables que se sincronizan con el archivo JSON; las zonas son de solo lectura. */
 const persistentes = { cultivos, eventos, alertas };
@@ -150,10 +158,54 @@ const limpiar = (esquema, cuerpo) =>
 
 /* ===== Sesión de administrador (el visitante solo puede consultar) ===== */
 
-/** Conjunto de tokens Bearer activos en memoria para administradores autenticados. */
-const tokensSesion = new Set();
 const USUARIO_ADMIN = process.env.ADMIN_USER || 'admin';
 const CLAVE_ADMIN = process.env.ADMIN_PASS || 'valdesia2026';
+
+/** Secreto para firmar tokens Bearer sin estado mediante HMAC-SHA256 (compatible con Vercel serverless). */
+const SECRETO_TOKEN = process.env.TOKEN_SECRET || crypto
+  .createHash('sha256')
+  .update(`${USUARIO_ADMIN}:${CLAVE_ADMIN}:cosecha-ruta`)
+  .digest('hex');
+
+/** Vigencia de cada token de administrador (24 horas en milisegundos). */
+const DURACION_TOKEN_MS = 1000 * 60 * 60 * 24;
+
+/**
+ * Genera un token Bearer firmado con HMAC-SHA256 que incluye rol, expiración y un nonce aleatorio.
+ * @returns {string} Token con formato `<cargaBase64Url>.<firmaHex>`.
+ */
+function crearTokenSesion() {
+  const carga = Buffer.from(JSON.stringify({
+    rol: 'admin',
+    exp: Date.now() + DURACION_TOKEN_MS,
+    nonce: crypto.randomBytes(8).toString('hex')
+  })).toString('base64url');
+  const firma = crypto.createHmac('sha256', SECRETO_TOKEN).update(carga).digest('hex');
+  return `${carga}.${firma}`;
+}
+
+/**
+ * Verifica la firma HMAC en tiempo constante, el rol y la fecha de expiración de un token Bearer.
+ * @param {string} token Token recibido en la cabecera `Authorization`.
+ * @returns {boolean} `true` si el token es auténtico y no ha expirado.
+ */
+function esTokenValido(token) {
+  if (!token || typeof token !== 'string') return false;
+  const partes = token.split('.');
+  if (partes.length !== 2) return false;
+  const [carga, firmaRecibida] = partes;
+  const firmaEsperada = crypto.createHmac('sha256', SECRETO_TOKEN).update(carga).digest('hex');
+  const bufRecibida = Buffer.from(firmaRecibida, 'utf8');
+  const bufEsperada = Buffer.from(firmaEsperada, 'utf8');
+  if (bufRecibida.length !== bufEsperada.length) return false;
+  if (!crypto.timingSafeEqual(bufRecibida, bufEsperada)) return false;
+  try {
+    const datosToken = JSON.parse(Buffer.from(carga, 'base64url').toString('utf8'));
+    return datosToken.rol === 'admin' && Number(datosToken.exp) > Date.now();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Middleware que exige un token Bearer válido en la cabecera `Authorization`.
@@ -162,7 +214,7 @@ const CLAVE_ADMIN = process.env.ADMIN_PASS || 'valdesia2026';
  * @param {import('express').NextFunction} siguiente Siguiente middleware o manejador.
  */
 const verificarAdmin = (solicitud, respuesta, siguiente) =>
-  tokensSesion.has((solicitud.headers.authorization || '').replace('Bearer ', ''))
+  esTokenValido((solicitud.headers.authorization || '').replace('Bearer ', ''))
     ? siguiente()
     : respuesta.status(401).json({ error: 'Se requiere iniciar sesión como administrador' });
 
@@ -245,14 +297,13 @@ aplicacion.get('/api/salud', (solicitud, respuesta) =>
   respuesta.json({ estado: 'ok', hora: new Date().toISOString() })
 );
 
-/** Autenticación de administrador: valida credenciales y emite un token aleatorio de 48 caracteres hex. */
+/** Autenticación de administrador: valida credenciales y emite un token Bearer firmado. */
 aplicacion.post('/api/login', (solicitud, respuesta) => {
   const { usuario, clave } = solicitud.body || {};
   if (usuario !== USUARIO_ADMIN || clave !== CLAVE_ADMIN) {
     return respuesta.status(401).json({ error: 'Usuario o clave incorrectos' });
   }
-  const token = crypto.randomBytes(24).toString('hex');
-  tokensSesion.add(token);
+  const token = crearTokenSesion();
   respuesta.json({ token, rol: 'admin' });
 });
 
