@@ -12,7 +12,7 @@
       "root": ".",
       "framework": "express",
       "entrypoint": "server.js",
-      "buildCommand": ""
+      "buildCommand": "true"
     }
   },
   "rewrites": [
