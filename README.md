@@ -3,7 +3,7 @@
 Plataforma web para seguir la **Ruta de la Cosecha** de la región Valdesia (San Cristóbal, Peravia y San José de Ocoa): qué se cosecha, dónde, cuándo y cómo está el estado de las carreteras.
 
 **Repositorio: https://github.com/Kengel29/Kengel29-ProyetoFinal_Programacion-3-teoria
-**Aplicación desplegada: https://kengel29-proyetofinal-programacion-3.onrender.com
+**Aplicación desplegada: https://cosecha-ruta.vercel.app
 
 ## Flujo de la aplicación
 `Usuario → interfaz React → API REST (Express) → datos (archivo JSON) → respuesta JSON → actualización de la interfaz`
@@ -24,7 +24,7 @@ Variables de entorno opcionales: `PORT` (3000), `ADMIN_USER` (admin), `ADMIN_PAS
 
 ## Persistencia
 Los datos se guardan en `data/db.json` (se crea solo con los datos iniciales en la primera ejecución y se actualiza en cada POST, PATCH o DELETE). Sobrevive a los reinicios del servidor. Las zonas son de solo lectura y viven en el código.
-> En servicios gratuitos con disco temporal (p. ej. Render gratis) el archivo se reinicia en cada despliegue; para datos permanentes monta un disco persistente y apunta `DB_FILE` a él.
+> En Vercel serverless el almacenamiento en `/tmp` es temporal y se reinicia entre despliegues o instancias; para datos permanentes conecta una base de datos externa o apunta `DB_FILE` a un volumen persistente.
 
 ## Dos accesos: visitante y administrador
 - **Visitante** (por defecto): solo consulta; los GET son públicos.
@@ -86,7 +86,7 @@ client/src/
 
 ## Estructura del repositorio
 ```
-server.js  test.js  package.json  README.md  render.yaml
+server.js  test.js  package.json  README.md  vercel.json
 data/      db.json (se genera solo)
 client/    index.html  vite.config.js  public/imagenes/  src/
 docs/      Cosecha_Ruta_Documento.pdf  Cosecha_Ruta_Presentacion.pptx   (añadir esta carpeta al repositorio)
