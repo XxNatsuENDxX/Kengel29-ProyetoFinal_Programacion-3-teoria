@@ -28,7 +28,7 @@ Los datos se guardan en `data/db.json` (se crea solo con los datos iniciales en 
 
 ## Dos accesos: visitante y administrador
 - **Visitante** (por defecto): solo consulta; los GET son públicos.
-- **Administrador**: `POST /api/login` con `{ "usuario": "admin", "clave": "valdesia2026" }` devuelve `{ "token": "..." }`. Ese token se envía como `Authorization: Bearer <token>` y es obligatorio en todos los POST, PATCH y DELETE (sin él: **401**). En la interfaz: botón **Acceso administrador**.
+- **Administrador**: `POST /api/login` con `{ "usuario": "admin", "clave": "valdesia2026" }` devuelve `{ "token": "..." }`. Ese token se envía como `Authorization: Bearer <token>` y es obligatorio en todos los POST, PATCH y DELETE (sin él: **401**). Los tokens se guardan en la memoria del servidor: si el servidor se reinicia, hay que volver a iniciar sesión (la interfaz cierra la sesión sola al recibir el 401). En la interfaz: botón **Acceso administrador**.
 
 ## Recursos
 | Recurso | Campos |
@@ -89,11 +89,17 @@ client/src/
 server.js  test.js  package.json  README.md  render.yaml
 data/      db.json (se genera solo)
 client/    index.html  vite.config.js  public/imagenes/  src/
-docs/      Cosecha_Ruta_Documento.pdf  Cosecha_Ruta_Presentacion.pptx
+docs/      Cosecha_Ruta_Documento.pdf  Cosecha_Ruta_Presentacion.pptx   (añadir esta carpeta al repositorio)
 ```
 
 ## Accesibilidad
 Enlace «Saltar al contenido», navegación con `aria-current`, diálogos nativos con foco atrapado y cierre con Esc, `aria-live` y `role="alert"` en avisos y errores, foco visible, textos alternativos, modo oscuro, respeto de `prefers-reduced-motion` y tipografía legible (Atkinson Hyperlegible).
 
+## Entregables
+- Código fuente: carpetas `client/` (frontend React) y raíz (`server.js`, backend Express).
+- API REST documentada: sección «Endpoints» de este README.
+- Persistencia: `data/db.json`.
+- Documento PDF y presentación final: carpeta `docs/`.
+
 ## Integrantes
-Kendri Tatis 100263465 · Rodolfo Starlyn Espinal Hilario 100100513 · Aneudy de la Cruz 100465614 · César Adrián Aybar Montes De Oca 100692670
+Kendri Tatis 100263465 · Rodolfo Starlyn Espinal Hilario 100100513 · César Adrián Aybar Montes De Oca 100692670
