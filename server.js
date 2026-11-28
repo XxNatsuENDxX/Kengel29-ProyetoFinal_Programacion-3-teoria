@@ -57,9 +57,115 @@ const eventos = [
   { id: 4, titulo: 'Cosecha continua de invernadero', lugar: 'Sabana Larga y Rancho Arriba, San José de Ocoa', zonaId: 3, mesInicio: 1, mesFin: 12, descripcion: 'Gracias a los invernaderos, la cosecha de pimientos y tomates no para, con más exportación entre noviembre y abril.' }
 ];
 
-/* ===== Persistencia en archivo JSON (sobrevive a reinicios) ===== */
+/* ===== Persistencia en PostgreSQL (Neon) o archivo JSON local ===== */
 
-/** Ruta del archivo JSON donde se guardan cultivos, eventos y alertas. */
+/** Indica si hay una cadena de conexión PostgreSQL configurada en el entorno. */
+const usaBaseDeDatos = () => Boolean(process.env.DATABASE_URL);
+
+let _sql = null;
+let _promesaEsquema = null;
+
+/**
+ * Inicializa de forma diferida el cliente SQL de Neon Postgres.
+ * @returns {import('@neondatabase/serverless').NeonQueryFunction<false, false>}
+ */
+function getSql() {
+  if (!_sql) {
+    const { neon } = require('@neondatabase/serverless');
+    _sql = neon(process.env.DATABASE_URL);
+  }
+  return _sql;
+}
+
+/**
+ * Crea las tablas necesarias en PostgreSQL si no existen y siembra los datos iniciales una sola vez.
+ * @returns {Promise<void>}
+ */
+async function asegurarEsquema() {
+  if (!_promesaEsquema) {
+    _promesaEsquema = (async () => {
+      const sql = getSql();
+      await sql`
+        CREATE TABLE IF NOT EXISTS meta_app (
+          clave TEXT PRIMARY KEY,
+          valor TEXT NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS cultivos (
+          id SERIAL PRIMARY KEY,
+          nombre TEXT NOT NULL,
+          variedades TEXT NOT NULL,
+          comunidades TEXT NOT NULL,
+          altitud TEXT NOT NULL,
+          zona_id INTEGER NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS alertas (
+          id SERIAL PRIMARY KEY,
+          via TEXT NOT NULL,
+          estado TEXT NOT NULL,
+          detalle TEXT NOT NULL,
+          zona_id INTEGER NOT NULL
+        )
+      `;
+      await sql`
+        CREATE TABLE IF NOT EXISTS eventos (
+          id SERIAL PRIMARY KEY,
+          titulo TEXT NOT NULL,
+          lugar TEXT NOT NULL,
+          descripcion TEXT NOT NULL,
+          zona_id INTEGER NOT NULL,
+          mes_inicio INTEGER NOT NULL,
+          mes_fin INTEGER NOT NULL
+        )
+      `;
+
+      const yaInicializado = await sql`SELECT valor FROM meta_app WHERE clave = 'inicializado'`;
+      if (yaInicializado.length === 0) {
+        const [{ total: totalCultivos }] = await sql`SELECT COUNT(*)::int AS total FROM cultivos`;
+        if (totalCultivos === 0) {
+          for (const cultivo of cultivos) {
+            await sql`
+              INSERT INTO cultivos (nombre, variedades, comunidades, altitud, zona_id)
+              VALUES (${cultivo.nombre}, ${cultivo.variedades}, ${cultivo.comunidades}, ${cultivo.altitud}, ${cultivo.zonaId})
+            `;
+          }
+        }
+        const [{ total: totalAlertas }] = await sql`SELECT COUNT(*)::int AS total FROM alertas`;
+        if (totalAlertas === 0) {
+          for (const alerta of alertas) {
+            await sql`
+              INSERT INTO alertas (via, estado, detalle, zona_id)
+              VALUES (${alerta.via}, ${alerta.estado}, ${alerta.detalle}, ${alerta.zonaId})
+            `;
+          }
+        }
+        const [{ total: totalEventos }] = await sql`SELECT COUNT(*)::int AS total FROM eventos`;
+        if (totalEventos === 0) {
+          for (const evento of eventos) {
+            await sql`
+              INSERT INTO eventos (titulo, lugar, descripcion, zona_id, mes_inicio, mes_fin)
+              VALUES (${evento.titulo}, ${evento.lugar}, ${evento.descripcion}, ${evento.zonaId}, ${evento.mesInicio}, ${evento.mesFin})
+            `;
+          }
+        }
+        await sql`
+          INSERT INTO meta_app (clave, valor)
+          VALUES ('inicializado', 'true')
+          ON CONFLICT (clave) DO NOTHING
+        `;
+      }
+    })().catch(error => {
+      _promesaEsquema = null;
+      throw error;
+    });
+  }
+  return _promesaEsquema;
+}
+
+/** Ruta del archivo JSON donde se guardan cultivos, eventos y alertas en modo archivo local. */
 const ARCHIVO_BD = process.env.DB_FILE || (
   process.env.VERCEL
     ? path.join(os.tmpdir(), 'cosecha-ruta-db.json')
@@ -100,7 +206,9 @@ function guardarDatos() {
   }
 }
 
-cargarDatos();
+if (!usaBaseDeDatos()) {
+  cargarDatos();
+}
 
 /* ===== Validación y saneamiento de entradas ===== */
 
@@ -220,55 +328,232 @@ const verificarAdmin = (solicitud, respuesta, siguiente) =>
 
 /* ===== Fábrica de recursos REST ===== */
 
+/** Envuelve controladores asíncronos en Express 4 para delegar errores al manejador global. */
+const manejar = fn => (solicitud, respuesta, siguiente) =>
+  Promise.resolve(fn(solicitud, respuesta, siguiente)).catch(siguiente);
+
+/** Convierte y valida un identificador de ruta como entero positivo. */
+const parsearIdPositivo = valor => {
+  const numero = Number(valor);
+  return Number.isInteger(numero) && numero > 0 ? numero : null;
+};
+
+/** Operaciones SQL en PostgreSQL para cada colección editable. */
+const adaptadoresBd = {
+  cultivos: {
+    listar: async zonaId => {
+      const sql = getSql();
+      return zonaId !== undefined
+        ? sql`SELECT id, nombre, variedades, comunidades, altitud, zona_id AS "zonaId" FROM cultivos WHERE zona_id = ${zonaId} ORDER BY id ASC`
+        : sql`SELECT id, nombre, variedades, comunidades, altitud, zona_id AS "zonaId" FROM cultivos ORDER BY id ASC`;
+    },
+    obtener: async id => {
+      const sql = getSql();
+      const filas = await sql`SELECT id, nombre, variedades, comunidades, altitud, zona_id AS "zonaId" FROM cultivos WHERE id = ${id}`;
+      return filas[0] || null;
+    },
+    crear: async datos => {
+      const sql = getSql();
+      const filas = await sql`
+        INSERT INTO cultivos (nombre, variedades, comunidades, altitud, zona_id)
+        VALUES (${datos.nombre}, ${datos.variedades}, ${datos.comunidades}, ${datos.altitud}, ${datos.zonaId})
+        RETURNING id, nombre, variedades, comunidades, altitud, zona_id AS "zonaId"
+      `;
+      return filas[0];
+    },
+    actualizar: async (id, datos) => {
+      const sql = getSql();
+      const filas = await sql`
+        UPDATE cultivos SET
+          nombre = COALESCE(${datos.nombre ?? null}, nombre),
+          variedades = COALESCE(${datos.variedades ?? null}, variedades),
+          comunidades = COALESCE(${datos.comunidades ?? null}, comunidades),
+          altitud = COALESCE(${datos.altitud ?? null}, altitud),
+          zona_id = COALESCE(${datos.zonaId ?? null}, zona_id)
+        WHERE id = ${id}
+        RETURNING id, nombre, variedades, comunidades, altitud, zona_id AS "zonaId"
+      `;
+      return filas[0] || null;
+    },
+    eliminar: async id => {
+      const sql = getSql();
+      const filas = await sql`DELETE FROM cultivos WHERE id = ${id} RETURNING id`;
+      return filas.length > 0;
+    }
+  },
+  alertas: {
+    listar: async zonaId => {
+      const sql = getSql();
+      return zonaId !== undefined
+        ? sql`SELECT id, via, estado, detalle, zona_id AS "zonaId" FROM alertas WHERE zona_id = ${zonaId} ORDER BY id ASC`
+        : sql`SELECT id, via, estado, detalle, zona_id AS "zonaId" FROM alertas ORDER BY id ASC`;
+    },
+    obtener: async id => {
+      const sql = getSql();
+      const filas = await sql`SELECT id, via, estado, detalle, zona_id AS "zonaId" FROM alertas WHERE id = ${id}`;
+      return filas[0] || null;
+    },
+    crear: async datos => {
+      const sql = getSql();
+      const filas = await sql`
+        INSERT INTO alertas (via, estado, detalle, zona_id)
+        VALUES (${datos.via}, ${datos.estado}, ${datos.detalle}, ${datos.zonaId})
+        RETURNING id, via, estado, detalle, zona_id AS "zonaId"
+      `;
+      return filas[0];
+    },
+    actualizar: async (id, datos) => {
+      const sql = getSql();
+      const filas = await sql`
+        UPDATE alertas SET
+          via = COALESCE(${datos.via ?? null}, via),
+          estado = COALESCE(${datos.estado ?? null}, estado),
+          detalle = COALESCE(${datos.detalle ?? null}, detalle),
+          zona_id = COALESCE(${datos.zonaId ?? null}, zona_id)
+        WHERE id = ${id}
+        RETURNING id, via, estado, detalle, zona_id AS "zonaId"
+      `;
+      return filas[0] || null;
+    },
+    eliminar: async id => {
+      const sql = getSql();
+      const filas = await sql`DELETE FROM alertas WHERE id = ${id} RETURNING id`;
+      return filas.length > 0;
+    }
+  },
+  eventos: {
+    listar: async zonaId => {
+      const sql = getSql();
+      return zonaId !== undefined
+        ? sql`SELECT id, titulo, lugar, descripcion, zona_id AS "zonaId", mes_inicio AS "mesInicio", mes_fin AS "mesFin" FROM eventos WHERE zona_id = ${zonaId} ORDER BY id ASC`
+        : sql`SELECT id, titulo, lugar, descripcion, zona_id AS "zonaId", mes_inicio AS "mesInicio", mes_fin AS "mesFin" FROM eventos ORDER BY id ASC`;
+    },
+    obtener: async id => {
+      const sql = getSql();
+      const filas = await sql`SELECT id, titulo, lugar, descripcion, zona_id AS "zonaId", mes_inicio AS "mesInicio", mes_fin AS "mesFin" FROM eventos WHERE id = ${id}`;
+      return filas[0] || null;
+    },
+    crear: async datos => {
+      const sql = getSql();
+      const filas = await sql`
+        INSERT INTO eventos (titulo, lugar, descripcion, zona_id, mes_inicio, mes_fin)
+        VALUES (${datos.titulo}, ${datos.lugar}, ${datos.descripcion}, ${datos.zonaId}, ${datos.mesInicio}, ${datos.mesFin})
+        RETURNING id, titulo, lugar, descripcion, zona_id AS "zonaId", mes_inicio AS "mesInicio", mes_fin AS "mesFin"
+      `;
+      return filas[0];
+    },
+    actualizar: async (id, datos) => {
+      const sql = getSql();
+      const filas = await sql`
+        UPDATE eventos SET
+          titulo = COALESCE(${datos.titulo ?? null}, titulo),
+          lugar = COALESCE(${datos.lugar ?? null}, lugar),
+          descripcion = COALESCE(${datos.descripcion ?? null}, descripcion),
+          zona_id = COALESCE(${datos.zonaId ?? null}, zona_id),
+          mes_inicio = COALESCE(${datos.mesInicio ?? null}, mes_inicio),
+          mes_fin = COALESCE(${datos.mesFin ?? null}, mes_fin)
+        WHERE id = ${id}
+        RETURNING id, titulo, lugar, descripcion, zona_id AS "zonaId", mes_inicio AS "mesInicio", mes_fin AS "mesFin"
+      `;
+      return filas[0] || null;
+    },
+    eliminar: async id => {
+      const sql = getSql();
+      const filas = await sql`DELETE FROM eventos WHERE id = ${id} RETURNING id`;
+      return filas.length > 0;
+    }
+  }
+};
+
 /**
- * Genera un enrutador Express con operaciones REST para un recurso en memoria.
+ * Genera un enrutador Express con operaciones REST para un recurso.
+ * Usa PostgreSQL cuando `DATABASE_URL` está configurado o almacenamiento en memoria/JSON en caso contrario.
  * Si `esquema` es `null`, solo habilita las rutas de lectura (`GET /` y `GET /:id`).
  * @param {string} nombre Nombre singular del recurso para mensajes de error (ej. `'Cultivo'`).
- * @param {Array<Record<string, unknown>>} lista Arreglo en memoria que almacena los registros.
+ * @param {Array<Record<string, unknown>>} lista Arreglo en memoria de respaldo.
  * @param {Record<string, string> | null} esquema Definición de campos editables o `null` para solo lectura.
+ * @param {keyof typeof adaptadoresBd | null} [claveBd] Clave del adaptador PostgreSQL.
  * @returns {import('express').Router} Enrutador configurado.
  */
-function recurso(nombre, lista, esquema) {
+function recurso(nombre, lista, esquema, claveBd = null) {
   const enrutador = express.Router();
   const buscar = id => lista.find(elemento => elemento.id === Number(id));
+  const bd = claveBd ? adaptadoresBd[claveBd] : null;
+  const usarPg = () => Boolean(bd && usaBaseDeDatos());
 
   // Listar elementos con filtros opcionales por zonaId y búsqueda de texto libre (?q=).
-  enrutador.get('/', (solicitud, respuesta) => {
-    let resultado = lista;
+  enrutador.get('/', manejar(async (solicitud, respuesta) => {
     const { zonaId, q: consulta } = solicitud.query;
-    if (zonaId !== undefined) resultado = resultado.filter(elemento => elemento.zonaId === Number(zonaId));
+    let resultado;
+    if (usarPg()) {
+      await asegurarEsquema();
+      if (zonaId !== undefined) {
+        const zonaNum = Number(zonaId);
+        resultado = Number.isInteger(zonaNum) ? await bd.listar(zonaNum) : [];
+      } else {
+        resultado = await bd.listar(undefined);
+      }
+    } else {
+      resultado = lista;
+      if (zonaId !== undefined) resultado = resultado.filter(elemento => elemento.zonaId === Number(zonaId));
+    }
     if (consulta) {
       const textoBuscado = String(consulta).toLowerCase();
       resultado = resultado.filter(elemento => JSON.stringify(elemento).toLowerCase().includes(textoBuscado));
     }
     respuesta.json({ total: resultado.length, datos: resultado });
-  });
+  }));
 
   // Obtener un elemento puntual por su identificador numérico.
-  enrutador.get('/:id', (solicitud, respuesta) => {
+  enrutador.get('/:id', manejar(async (solicitud, respuesta) => {
+    if (usarPg()) {
+      const id = parsearIdPositivo(solicitud.params.id);
+      if (!id) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+      await asegurarEsquema();
+      const elemento = await bd.obtener(id);
+      if (!elemento) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+      return respuesta.json(elemento);
+    }
     const elemento = buscar(solicitud.params.id);
     if (!elemento) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
     respuesta.json(elemento);
-  });
+  }));
 
   // Los recursos de solo lectura (como zonas) terminan aquí.
   if (!esquema) return enrutador;
 
   // Crear un nuevo elemento (requiere sesión de administrador).
-  enrutador.post('/', verificarAdmin, (solicitud, respuesta) => {
+  enrutador.post('/', verificarAdmin, manejar(async (solicitud, respuesta) => {
     const errores = validar(esquema, solicitud.body, false);
     if (errores.length) return respuesta.status(400).json({ error: 'Datos inválidos', detalles: errores });
+    const datosLimpios = limpiar(esquema, solicitud.body);
+    if (usarPg()) {
+      await asegurarEsquema();
+      const nuevoElemento = await bd.crear(datosLimpios);
+      return respuesta.status(201).json(nuevoElemento);
+    }
     const nuevoElemento = {
       id: Math.max(0, ...lista.map(elemento => elemento.id)) + 1,
-      ...limpiar(esquema, solicitud.body)
+      ...datosLimpios
     };
     lista.push(nuevoElemento);
     guardarDatos();
     respuesta.status(201).json(nuevoElemento);
-  });
+  }));
 
   // Actualizar parcialmente un elemento existente (requiere sesión de administrador).
-  enrutador.patch('/:id', verificarAdmin, (solicitud, respuesta) => {
+  enrutador.patch('/:id', verificarAdmin, manejar(async (solicitud, respuesta) => {
+    if (usarPg()) {
+      const id = parsearIdPositivo(solicitud.params.id);
+      if (!id) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+      await asegurarEsquema();
+      const existente = await bd.obtener(id);
+      if (!existente) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+      const errores = validar(esquema, solicitud.body, true);
+      if (errores.length) return respuesta.status(400).json({ error: 'Datos inválidos', detalles: errores });
+      const actualizado = await bd.actualizar(id, limpiar(esquema, solicitud.body));
+      return respuesta.json(actualizado);
+    }
     const elemento = buscar(solicitud.params.id);
     if (!elemento) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
     const errores = validar(esquema, solicitud.body, true);
@@ -276,16 +561,24 @@ function recurso(nombre, lista, esquema) {
     Object.assign(elemento, limpiar(esquema, solicitud.body));
     guardarDatos();
     respuesta.json(elemento);
-  });
+  }));
 
   // Eliminar un elemento por id (requiere sesión de administrador).
-  enrutador.delete('/:id', verificarAdmin, (solicitud, respuesta) => {
+  enrutador.delete('/:id', verificarAdmin, manejar(async (solicitud, respuesta) => {
+    if (usarPg()) {
+      const id = parsearIdPositivo(solicitud.params.id);
+      if (!id) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+      await asegurarEsquema();
+      const eliminado = await bd.eliminar(id);
+      if (!eliminado) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+      return respuesta.status(204).end();
+    }
     const indice = lista.findIndex(elemento => elemento.id === Number(solicitud.params.id));
     if (indice === -1) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
     lista.splice(indice, 1);
     guardarDatos();
     respuesta.status(204).end();
-  });
+  }));
 
   return enrutador;
 }
@@ -294,7 +587,11 @@ function recurso(nombre, lista, esquema) {
 
 /** Comprobación rápida de estado del servidor. */
 aplicacion.get('/api/salud', (solicitud, respuesta) =>
-  respuesta.json({ estado: 'ok', hora: new Date().toISOString() })
+  respuesta.json({
+    estado: 'ok',
+    almacenamiento: usaBaseDeDatos() ? 'postgres' : 'archivo',
+    hora: new Date().toISOString()
+  })
 );
 
 /** Autenticación de administrador: valida credenciales y emite un token Bearer firmado. */
@@ -308,9 +605,9 @@ aplicacion.post('/api/login', (solicitud, respuesta) => {
 });
 
 aplicacion.use('/api/zonas', recurso('Zona', zonas, null));
-aplicacion.use('/api/cultivos', recurso('Cultivo', cultivos, { nombre: 'texto', variedades: 'texto', comunidades: 'texto', altitud: 'texto', zonaId: 'zona' }));
-aplicacion.use('/api/alertas', recurso('Alerta', alertas, { via: 'texto', estado: 'estado', detalle: 'texto', zonaId: 'zona' }));
-aplicacion.use('/api/eventos', recurso('Evento', eventos, { titulo: 'texto', lugar: 'texto', descripcion: 'texto', zonaId: 'zona', mesInicio: 'mes', mesFin: 'mes' }));
+aplicacion.use('/api/cultivos', recurso('Cultivo', cultivos, { nombre: 'texto', variedades: 'texto', comunidades: 'texto', altitud: 'texto', zonaId: 'zona' }, 'cultivos'));
+aplicacion.use('/api/alertas', recurso('Alerta', alertas, { via: 'texto', estado: 'estado', detalle: 'texto', zonaId: 'zona' }, 'alertas'));
+aplicacion.use('/api/eventos', recurso('Evento', eventos, { titulo: 'texto', lugar: 'texto', descripcion: 'texto', zonaId: 'zona', mesInicio: 'mes', mesFin: 'mes' }, 'eventos'));
 
 /* ===== Manejo de rutas desconocidas, SPA y errores ===== */
 

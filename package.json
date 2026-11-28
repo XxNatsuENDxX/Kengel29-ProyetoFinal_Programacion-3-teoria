@@ -10,6 +10,11 @@
     "dev:server": "node server.js",
     "dev:client": "npm --prefix client run dev"
   },
-  "engines": { "node": ">=18" },
-  "dependencies": { "express": "^4.19.2" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
+    "express": "^4.19.2"
+  }
 }

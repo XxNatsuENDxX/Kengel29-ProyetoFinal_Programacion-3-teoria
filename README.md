@@ -23,8 +23,8 @@ Variables de entorno opcionales: `PORT` (3000), `ADMIN_USER` (admin), `ADMIN_PAS
 **Modo desarrollo** (recarga automática de React): en una terminal `npm start` y en otra `npm run dev:client`, y abrir http://localhost:5173 (Vite redirige `/api` al puerto 3000).
 
 ## Persistencia
-Los datos se guardan en `data/db.json` (se crea solo con los datos iniciales en la primera ejecución y se actualiza en cada POST, PATCH o DELETE). Sobrevive a los reinicios del servidor. Las zonas son de solo lectura y viven en el código.
-> En Vercel serverless el almacenamiento en `/tmp` es temporal y se reinicia entre despliegues o instancias; para datos permanentes conecta una base de datos externa o apunta `DB_FILE` a un volumen persistente.
+- **Producción (Vercel + Neon Postgres)**: cuando está definida la variable de entorno `DATABASE_URL`, todas las modificaciones (`POST`, `PATCH`, `DELETE`) se guardan de forma permanente en **PostgreSQL**. Al iniciar por primera vez, la API crea las tablas (`cultivos`, `alertas`, `eventos`, `meta_app`) y carga los datos iniciales automáticamente.
+- **Desarrollo / pruebas locales**: si `DATABASE_URL` no está definida, los datos se guardan en `data/db.json` (se crea solo con los datos iniciales en la primera ejecución y sobrevive a los reinicios del servidor). Las zonas son de solo lectura y viven en el código.
 
 ## Dos accesos: visitante y administrador
 - **Visitante** (por defecto): solo consulta; los GET son públicos.
