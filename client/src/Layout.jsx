@@ -1,6 +1,12 @@
+/**
+ * @fileoverview Marco común de todas las páginas de la aplicación.
+ * Renderiza encabezado, menú, banner de admin, carretera animada, contenido de la ruta,
+ * animación de cierre, pie de página, diálogos modales, selector de tema y avisos.
+ */
+
 import { useEffect } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
-import { useUI } from './contexto/UI.jsx';
+import { useInterfaz } from './contexto/UI.jsx';
 import Banner from './componentes/Banner.jsx';
 import Carretera from './componentes/Carretera.jsx';
 import Choque from './componentes/Choque.jsx';
@@ -9,12 +15,22 @@ import Encabezado from './componentes/Encabezado.jsx';
 import Menu from './componentes/Menu.jsx';
 import Pie from './componentes/Pie.jsx';
 
-// Marco común de todas las páginas; cada ruta dibuja su contenido dentro de <Outlet />.
+/** Plantilla compartida; cada ruta hija se dibuja dentro de `<Outlet />`. */
 export default function Layout() {
-  const { aviso, tema, alternarTema } = useUI();
-  const { pathname } = useLocation();
-  useEffect(() => { window.scrollTo({ top: 0 }); }, [pathname]);
-  const saltar = ev => { ev.preventDefault(); const m = document.getElementById('contenido'); m.focus(); m.scrollIntoView(); };
+  const { aviso, tema, alternarTema } = useInterfaz();
+  const { pathname: rutaActual } = useLocation();
+
+  // Al cambiar de ruta, desplaza la ventana al inicio de la página.
+  useEffect(() => { window.scrollTo({ top: 0 }); }, [rutaActual]);
+
+  /** Mueve el foco al contenido principal para facilitar la navegación con teclado. */
+  const saltar = evento => {
+    evento.preventDefault();
+    const contenidoPrincipal = document.getElementById('contenido');
+    contenidoPrincipal.focus();
+    contenidoPrincipal.scrollIntoView();
+  };
+
   return (
     <>
       <a className="salto" href="#contenido" onClick={saltar}>Saltar al contenido principal</a>
@@ -22,11 +38,13 @@ export default function Layout() {
       <Menu />
       <Banner />
       <Carretera />
-      <main id="contenido" tabIndex={-1} key={pathname}><Outlet /></main>
+      <main id="contenido" tabIndex={-1} key={rutaActual}><Outlet /></main>
       <Choque />
       <Pie />
       <Dialogos />
-      <button id="tema" type="button" onClick={alternarTema}>{tema === 'dark' ? '☀️ Modo claro' : '🌙 Modo oscuro'}</button>
+      <button id="tema" type="button" onClick={alternarTema}>
+        {tema === 'dark' ? '☀️ Modo claro' : '🌙 Modo oscuro'}
+      </button>
       <div id="toast" role="status" style={{ display: aviso ? 'block' : 'none' }}>{aviso}</div>
     </>
   );

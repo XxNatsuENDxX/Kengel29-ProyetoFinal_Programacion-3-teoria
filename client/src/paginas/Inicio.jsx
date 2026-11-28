@@ -1,10 +1,18 @@
+/**
+ * @fileoverview Página de portada de Cosecha Ruta.
+ * Presenta la región Valdesia, el planteamiento del problema vial, el público objetivo
+ * y accesos directos al panel de carreteras y al calendario de cosecha.
+ */
+
 import { Link } from 'react-router-dom';
-import { useUI } from '../contexto/UI.jsx';
+import { useInterfaz } from '../contexto/UI.jsx';
 import { useTitulo } from '../hooks.js';
 
+/** Vista principal de bienvenida. */
 export default function Inicio() {
-  const { abrir } = useUI();
+  const { abrir } = useInterfaz();
   useTitulo('Rastreando la Cosecha en Valdesia');
+
   return (
     <section id="inicio" className="bq portada" aria-labelledby="t-p">
       <div>
@@ -20,7 +28,10 @@ export default function Inicio() {
           <Link className="boton boton-sec" to="/calendario">📅 Ver calendario</Link>
         </div>
       </div>
-      <figure className="foto"><img src="/imagenes/presa-valdesia.webp" alt="Vista de la presa de Valdesia rodeada de montañas verdes, con árboles frutales y plantas de plátano en primer plano" width="1100" height="825" /><figcaption>Presa de Valdesia, entre las montañas verdes de la región.</figcaption></figure>
+      <figure className="foto">
+        <img src="/imagenes/presa-valdesia.webp" alt="Vista de la presa de Valdesia rodeada de montañas verdes, con árboles frutales y plantas de plátano en primer plano" width="1100" height="825" />
+        <figcaption>Presa de Valdesia, entre las montañas verdes de la región.</figcaption>
+      </figure>
     </section>
   );
 }

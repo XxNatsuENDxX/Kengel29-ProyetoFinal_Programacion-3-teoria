@@ -1,20 +1,25 @@
-import { useUI } from '../contexto/UI.jsx';
+/**
+ * @fileoverview Enrutador de diálogos modales según el estado global `dialogo`.
+ */
+
+import { useInterfaz } from '../contexto/UI.jsx';
 import Modal from './Modal.jsx';
 import Login from './Login.jsx';
 import PanelVial from './PanelVial.jsx';
 import Formulario from './Formulario.jsx';
 
-// Muestra el diálogo que indique el estado global `modal`.
+/** Renderiza dentro de `<Modal />` el contenido correspondiente al tipo de diálogo abierto. */
 export default function Dialogos() {
-  const { modal, cerrar } = useUI();
-  if (!modal) return null;
-  // La clave reinicia el diálogo al pasar de uno a otro (p. ej. de la lista de alertas a su formulario).
-  const clave = `${modal.tipo}-${modal.rec || ''}-${modal.id || ''}`;
+  const { dialogo, cerrar } = useInterfaz();
+  if (!dialogo) return null;
+
+  // La clave fuerza a desmontar/montar el modal al cambiar entre vistas (p. ej. de alertas a formulario).
+  const clave = `${dialogo.tipo}-${dialogo.recurso || ''}-${dialogo.id || ''}`;
   return (
     <Modal key={clave} onCerrar={cerrar}>
-      {modal.tipo === 'login' && <Login />}
-      {modal.tipo === 'vial' && <PanelVial />}
-      {modal.tipo === 'form' && <Formulario rec={modal.rec} id={modal.id} />}
+      {dialogo.tipo === 'login' && <Login />}
+      {dialogo.tipo === 'vial' && <PanelVial />}
+      {dialogo.tipo === 'form' && <Formulario recurso={dialogo.recurso} id={dialogo.id} />}
     </Modal>
   );
 }

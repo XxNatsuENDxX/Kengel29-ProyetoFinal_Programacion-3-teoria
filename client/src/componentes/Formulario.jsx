@@ -1,53 +1,97 @@
+/**
+ * @fileoverview Formulario dinámico reutilizable para crear o editar eventos, cultivos y alertas viales.
+ */
+
 import { useState } from 'react';
 import { useDatos } from '../contexto/Datos.jsx';
-import { useUI } from '../contexto/UI.jsx';
+import { useInterfaz } from '../contexto/UI.jsx';
 import { ESQUEMAS, ETQ, MESES, validarFormulario } from '../utilidades.js';
 
-// Formulario reutilizable: se construye a partir del esquema del recurso (eventos, cultivos o alertas).
-function Campo({ def, valor, onCambio, zonas }) {
-  const { k, tipo } = def;
-  if (tipo === 'area') return <textarea name={k} value={valor} onChange={e => onCambio(k, e.target.value)} required />;
-  const opciones = tipo === 'zona' ? zonas.map(z => [z.id, z.nombre])
-    : tipo === 'mes' ? MESES.map((m, i) => [i + 1, m])
+/**
+ * Dibuja un control de entrada acorde al tipo definido en el esquema (`texto`, `area`, `zona`, `mes`, `estado`).
+ * @param {{definicion: {clave: string, etiqueta: string, tipo: string}, valor: string|number, alCambiar: Function, zonas: Array}} props
+ */
+function Campo({ definicion, valor, alCambiar, zonas }) {
+  const { clave, tipo } = definicion;
+  if (tipo === 'area') {
+    return <textarea name={clave} value={valor} onChange={evento => alCambiar(clave, evento.target.value)} required />;
+  }
+
+  const opciones = tipo === 'zona' ? zonas.map(zona => [zona.id, zona.nombre])
+    : tipo === 'mes' ? MESES.map((mes, indice) => [indice + 1, mes])
     : tipo === 'estado' ? Object.entries(ETQ) : null;
-  if (!opciones) return <input name={k} value={valor} onChange={e => onCambio(k, e.target.value)} required />;
-  const numerico = tipo === 'zona' || tipo === 'mes';
+
+  if (!opciones) {
+    return <input name={clave} value={valor} onChange={evento => alCambiar(clave, evento.target.value)} required />;
+  }
+
+  const esNumerico = tipo === 'zona' || tipo === 'mes';
   return (
-    <select name={k} value={valor} onChange={e => onCambio(k, numerico && e.target.value !== '' ? Number(e.target.value) : e.target.value)} required>
+    <select
+      name={clave}
+      value={valor}
+      onChange={evento => alCambiar(clave, esNumerico && evento.target.value !== '' ? Number(evento.target.value) : evento.target.value)}
+      required
+    >
       <option value="">Elige…</option>
-      {opciones.map(([v, t]) => <option key={v} value={v}>{t}</option>)}
+      {opciones.map(([valorOpcion, textoOpcion]) => (
+        <option key={valorOpcion} value={valorOpcion}>{textoOpcion}</option>
+      ))}
     </select>
   );
 }
 
-export default function Formulario({ rec, id }) {
+/**
+ * Formulario modal que construye sus campos a partir de `ESQUEMAS[recurso]`.
+ * Si recibe `id`, precarga el registro existente y realiza `PATCH`; si no, crea uno nuevo con `POST`.
+ *
+ * @param {{recurso: 'eventos'|'cultivos'|'alertas', id?: number}} props Recurso y registro opcional a editar.
+ */
+export default function Formulario({ recurso, id }) {
   const { zonas, guardar, cultivos, eventos, alertas } = useDatos();
-  const { abrir, cerrar, toast } = useUI();
-  const esquema = ESQUEMAS[rec];
-  const existente = id ? { cultivos, eventos, alertas }[rec].find(x => x.id === Number(id)) : null;
-  const [v, setV] = useState(() => Object.fromEntries(esquema.campos.map(c => [c.k, existente?.[c.k] ?? ''])));
+  const { abrir, cerrar, mostrarAviso } = useInterfaz();
+  const esquema = ESQUEMAS[recurso];
+  const existente = id ? { cultivos, eventos, alertas }[recurso].find(elemento => elemento.id === Number(id)) : null;
+
+  const [valores, setValores] = useState(() =>
+    Object.fromEntries(esquema.campos.map(campo => [campo.clave, existente?.[campo.clave] ?? '']))
+  );
   const [errores, setErrores] = useState([]);
   const [enviando, setEnviando] = useState(false);
-  const cambiar = (k, val) => setV(p => ({ ...p, [k]: val }));
 
-  const enviar = async ev => {
-    ev.preventDefault();
-    const local = validarFormulario(rec, v);
-    if (local.length) return setErrores(local);
-    const cuerpo = Object.fromEntries(Object.entries(v).map(([k, x]) => [k, typeof x === 'string' ? x.trim() : x]));
+  const cambiar = (clave, nuevoValor) => setValores(previos => ({ ...previos, [clave]: nuevoValor }));
+
+  /** Valida en el cliente, recorta textos, envía a la API y muestra errores o confirmación. */
+  const enviar = async evento => {
+    evento.preventDefault();
+    const erroresLocales = validarFormulario(recurso, valores);
+    if (erroresLocales.length) return setErrores(erroresLocales);
+
+    const cuerpo = Object.fromEntries(
+      Object.entries(valores).map(([clave, valor]) => [clave, typeof valor === 'string' ? valor.trim() : valor])
+    );
     setEnviando(true);
-    const r = await guardar(rec, id, cuerpo);
+    const respuesta = await guardar(recurso, id, cuerpo);
     setEnviando(false);
-    if (!r.ok) return setErrores(r.data?.detalles || [r.data?.error || 'No se pudo guardar']);
-    toast('Guardado ✔');
-    rec === 'alertas' ? abrir({ tipo: 'vial' }) : cerrar();
+
+    if (!respuesta.exito) {
+      return setErrores(respuesta.datos?.detalles || [respuesta.datos?.error || 'No se pudo guardar']);
+    }
+    mostrarAviso('Guardado ✔');
+    // Tras guardar una alerta vial regresa automáticamente al panel de carreteras.
+    recurso === 'alertas' ? abrir({ tipo: 'vial' }) : cerrar();
   };
 
   return (
     <>
       <h2 id="dlg-t">{id ? 'Editar' : 'Nuevo'} {esquema.nombre}</h2>
       <form onSubmit={enviar} noValidate>
-        {esquema.campos.map(def => <label key={def.k}>{def.etiqueta}<Campo def={def} valor={v[def.k]} onCambio={cambiar} zonas={zonas} /></label>)}
+        {esquema.campos.map(definicion => (
+          <label key={definicion.clave}>
+            {definicion.etiqueta}
+            <Campo definicion={definicion} valor={valores[definicion.clave]} alCambiar={cambiar} zonas={zonas} />
+          </label>
+        ))}
         <p className="err" role="alert">{errores.join(' · ')}</p>
         <div className="botones">
           <button className="boton" disabled={enviando}>{enviando ? 'Guardando…' : 'Guardar'}</button>

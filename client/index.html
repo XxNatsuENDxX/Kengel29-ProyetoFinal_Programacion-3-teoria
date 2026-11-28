@@ -1,4 +1,5 @@
 <!DOCTYPE html>
+<!-- Documento base de la aplicación SPA Cosecha Ruta -->
 <html lang="es">
 <head>
 <meta charset="UTF-8">
@@ -6,7 +7,8 @@
 <title>Cosecha Ruta | Rastreando la Cosecha en Valdesia</title>
 <meta name="description" content="Plataforma digital para seguir la Ruta de la Cosecha de la región Valdesia: San Cristóbal, Peravia y San José de Ocoa.">
 <link rel="icon" href="/imagenes/logo.png">
-<script>try{var t=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=t}catch(e){}</script>
+<!-- Carga temprana del tema claro/oscuro desde localStorage para evitar parpadeo visual -->
+<script>try{var temaGuardado=localStorage.getItem('tema')||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.dataset.theme=temaGuardado}catch(error){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Montserrat:wght@600;800&display=swap" rel="stylesheet">
 </head>

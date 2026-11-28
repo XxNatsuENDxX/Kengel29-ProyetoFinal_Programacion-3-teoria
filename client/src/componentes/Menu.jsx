@@ -1,12 +1,27 @@
+/**
+ * @fileoverview Barra de navegación principal fija en la parte superior.
+ */
+
 import { NavLink } from 'react-router-dom';
 
-const ENLACES = [['/', '🏠 Inicio'], ['/eventos', '🎉 Eventos'], ['/seguimiento', '🗺️ Seguimiento'], ['/puntos', '🌾 Puntos de cosecha'], ['/calendario', '📅 Calendario']];
+/** Rutas principales mostradas en el menú de navegación. */
+const ENLACES = [
+  ['/', '🏠 Inicio'],
+  ['/eventos', '🎉 Eventos'],
+  ['/seguimiento', '🗺️ Seguimiento'],
+  ['/puntos', '🌾 Puntos de cosecha'],
+  ['/calendario', '📅 Calendario']
+];
 
-// NavLink marca aria-current="page" automáticamente en la ruta activa.
+/** Menú accesible; `NavLink` aplica automáticamente `aria-current="page"` en la ruta activa. */
 export default function Menu() {
   return (
-    <nav className="menu" aria-label="Navegación principal"><ul>
-      {ENLACES.map(([a, t]) => <li key={a}><NavLink to={a} end={a === '/'}>{t}</NavLink></li>)}
-    </ul></nav>
+    <nav className="menu" aria-label="Navegación principal">
+      <ul>
+        {ENLACES.map(([ruta, texto]) => (
+          <li key={ruta}><NavLink to={ruta} end={ruta === '/'}>{texto}</NavLink></li>
+        ))}
+      </ul>
+    </nav>
   );
 }

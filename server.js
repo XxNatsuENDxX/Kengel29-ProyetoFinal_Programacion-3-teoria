@@ -1,19 +1,35 @@
+/**
+ * @fileoverview Servidor HTTP y API REST de Cosecha Ruta.
+ * Expone los recursos de zonas, cultivos, alertas viales y eventos de cosecha,
+ * gestiona la autenticación por token para administradores, persiste los cambios
+ * en un archivo JSON y sirve la interfaz React compilada.
+ */
+
 const express = require('express');
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 
-const app = express();
-app.use(express.json());
-const DIST = path.join(__dirname, 'client', 'dist');
-app.use(express.static(DIST));
+const aplicacion = express();
+aplicacion.use(express.json());
 
-/* ===== Datos en memoria ===== */
+/** Ruta al directorio donde Vite genera la interfaz React compilada. */
+const CARPETA_DIST = path.join(__dirname, 'client', 'dist');
+aplicacion.use(express.static(CARPETA_DIST));
+
+/* ===== Datos iniciales en memoria ===== */
+
+/**
+ * Catálogo de zonas productivas de la región Valdesia (solo lectura).
+ * @type {Array<{id: number, nombre: string, cultivos: string, comunidades: string, acceso: string}>}
+ */
 const zonas = [
   { id: 1, nombre: 'San Cristóbal', cultivos: 'Café Valdesia, aguacate Semil-34 y cebolla', comunidades: 'Los Cacaos, Cambita Garabitos y Palenque', acceso: 'Los Cacaos requiere vehículo 4x4' },
   { id: 2, nombre: 'Peravia (Baní)', cultivos: 'Mango (Banilejo, Keitt, Mingolo) y cebolla', comunidades: 'Villa Sombrera, Paya y Matanzas', acceso: 'Cualquier vehículo' },
   { id: 3, nombre: 'San José de Ocoa', cultivos: 'Café, aguacate y vegetales de invernadero', comunidades: 'Rancho Arriba y Sabana Larga', acceso: 'Zona de montaña, camino con curvas' }
 ];
+
+/** Lista inicial de cultivos registrados por zona y altitud. */
 const cultivos = [
   { id: 1, nombre: 'Café Valdesia (D.O.P.)', variedades: 'Typica, Caturra, Bourbón', comunidades: 'Los Cacaos, Cambita Garabitos, Rancho Arriba', altitud: '600 a 1,300 msnm', zonaId: 1 },
   { id: 2, nombre: 'Aguacate', variedades: 'Semil-34, Hass, Pollock', comunidades: 'Cambita Garabitos, San José de Ocoa', altitud: '400 a 1,000 msnm', zonaId: 1 },
@@ -21,11 +37,15 @@ const cultivos = [
   { id: 4, nombre: 'Vegetales de invernadero', variedades: 'Pimientos, tomates, pepinos', comunidades: 'Sabana Larga, Rancho Arriba', altitud: '700 a 1,200 msnm', zonaId: 3 },
   { id: 5, nombre: 'Cebolla', variedades: 'Roja y amarilla', comunidades: 'Palenque, Valle de Baní', altitud: 'Zonas bajas y costeras', zonaId: 2 }
 ];
+
+/** Lista inicial de alertas sobre el estado de las carreteras de la región. */
 const alertas = [
   { id: 1, via: 'La Vuelta de la Paloma y Las Mayitas', estado: 'critico', detalle: 'Puntos críticos por desprendimiento de rocas y caída de capa asfáltica durante lluvias intensas.', zonaId: 3 },
   { id: 2, via: 'Baní - Cruce de Ocoa (Carretera Sánchez)', estado: 'precaucion', detalle: 'Deslizamientos en laderas cercanas y cruce de cañadas que arrastran lodo y escombros a la vía.', zonaId: 2 },
   { id: 3, via: 'Cambita Garabitos - Mucha Agua - El Cacao', estado: 'precaucion', detalle: 'Alta frecuencia de derrumbes de tierra y rocas. Se recomienda solo vehículo 4x4.', zonaId: 1 }
 ];
+
+/** Lista inicial de eventos y temporadas de cosecha. */
 const eventos = [
   { id: 1, titulo: 'El rito del café', lugar: 'Los Cacaos y Cambita Garabitos, San Cristóbal', zonaId: 1, mesInicio: 10, mesFin: 3, descripcion: 'Temporada alta de recolección del café Valdesia. Las cooperativas locales reciben visitantes para tours fotográficos y jornadas de recolección manual.' },
   { id: 2, titulo: 'Expo Mango', lugar: 'Baní, Peravia', zonaId: 2, mesInicio: 6, mesFin: 7, descripcion: 'La fiebre del mango: Baní se convierte en el epicentro de la cosecha, con la Expo Mango como fiesta central del pueblo.' },
@@ -34,119 +54,235 @@ const eventos = [
 ];
 
 /* ===== Persistencia en archivo JSON (sobrevive a reinicios) ===== */
-const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
-const persistentes = { cultivos, eventos, alertas }; // zonas es de solo lectura y vive en el código
+
+/** Ruta del archivo JSON donde se guardan cultivos, eventos y alertas. */
+const ARCHIVO_BD = process.env.DB_FILE || path.join(__dirname, 'data', 'db.json');
+
+/** Colecciones editables que se sincronizan con el archivo JSON; las zonas son de solo lectura. */
+const persistentes = { cultivos, eventos, alertas };
+
+/**
+ * Carga las colecciones persistentes desde `ARCHIVO_BD`.
+ * Si el archivo no existe o está corrupto, lo crea con los datos iniciales en memoria.
+ */
 function cargarDatos() {
   try {
-    const guardado = JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
-    for (const [k, lista] of Object.entries(persistentes)) if (Array.isArray(guardado[k])) lista.splice(0, lista.length, ...guardado[k]);
-  } catch { guardarDatos(); } // primera ejecución o archivo dañado: se crea con los datos iniciales
+    const guardado = JSON.parse(fs.readFileSync(ARCHIVO_BD, 'utf8'));
+    for (const [claveRecurso, lista] of Object.entries(persistentes)) {
+      if (Array.isArray(guardado[claveRecurso])) {
+        lista.splice(0, lista.length, ...guardado[claveRecurso]);
+      }
+    }
+  } catch {
+    // Primera ejecución o archivo dañado: se inicializa el archivo con los datos por defecto.
+    guardarDatos();
+  }
 }
+
+/**
+ * Guarda el estado actual de `persistentes` en `ARCHIVO_BD` con formato legible.
+ * Crea el directorio padre automáticamente si no existe.
+ */
 function guardarDatos() {
   try {
-    fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
-    fs.writeFileSync(DB_FILE, JSON.stringify(persistentes, null, 2));
-  } catch (e) { console.error('No se pudo guardar la base de datos:', e.message); }
+    fs.mkdirSync(path.dirname(ARCHIVO_BD), { recursive: true });
+    fs.writeFileSync(ARCHIVO_BD, JSON.stringify(persistentes, null, 2));
+  } catch (error) {
+    console.error('No se pudo guardar la base de datos:', error.message);
+  }
 }
+
 cargarDatos();
 
-/* ===== Validación básica ===== */
-const tipos = {
-  texto: v => typeof v === 'string' && v.trim().length >= 2 && v.length <= 300,
-  mes: v => Number.isInteger(v) && v >= 1 && v <= 12,
-  estado: v => ['critico', 'precaucion', 'abierto'].includes(v),
-  zona: v => Number.isInteger(v) && zonas.some(z => z.id === v)
-};
-const mensajes = { texto: 'debe ser texto de 2 a 300 caracteres', mes: 'debe ser un entero entre 1 y 12', estado: 'debe ser critico, precaucion o abierto', zona: 'debe ser el id de una zona existente' };
+/* ===== Validación y saneamiento de entradas ===== */
 
-function validar(spec, body, parcial) {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) return ['El cuerpo debe ser un objeto JSON'];
+/** Reglas de validación por tipo de campo. */
+const tipos = {
+  texto: valor => typeof valor === 'string' && valor.trim().length >= 2 && valor.length <= 300,
+  mes: valor => Number.isInteger(valor) && valor >= 1 && valor <= 12,
+  estado: valor => ['critico', 'precaucion', 'abierto'].includes(valor),
+  zona: valor => Number.isInteger(valor) && zonas.some(zona => zona.id === valor)
+};
+
+/** Mensajes de error asociados a cada regla de validación. */
+const mensajes = {
+  texto: 'debe ser texto de 2 a 300 caracteres',
+  mes: 'debe ser un entero entre 1 y 12',
+  estado: 'debe ser critico, precaucion o abierto',
+  zona: 'debe ser el id de una zona existente'
+};
+
+/**
+ * Valida un objeto JSON contra el esquema de campos de un recurso.
+ * @param {Record<string, string>} esquema Mapa de nombre de campo a tipo de validación.
+ * @param {unknown} cuerpo Cuerpo recibido en la solicitud HTTP.
+ * @param {boolean} parcial Si es `true` (PATCH), solo valida los campos presentes y exige al menos uno.
+ * @returns {string[]} Lista de errores encontrados (vacía si los datos son válidos).
+ */
+function validar(esquema, cuerpo, parcial) {
+  if (!cuerpo || typeof cuerpo !== 'object' || Array.isArray(cuerpo)) return ['El cuerpo debe ser un objeto JSON'];
   const errores = [];
   let presentes = 0;
-  for (const [campo, tipo] of Object.entries(spec)) {
-    if (body[campo] === undefined) { if (!parcial) errores.push(`${campo} es obligatorio`); continue; }
+  for (const [campo, tipo] of Object.entries(esquema)) {
+    if (cuerpo[campo] === undefined) {
+      if (!parcial) errores.push(`${campo} es obligatorio`);
+      continue;
+    }
     presentes++;
-    if (!tipos[tipo](body[campo])) errores.push(`${campo} ${mensajes[tipo]}`);
+    if (!tipos[tipo](cuerpo[campo])) errores.push(`${campo} ${mensajes[tipo]}`);
   }
   if (parcial && presentes === 0) errores.push('Envía al menos un campo para actualizar');
   return errores;
 }
-const limpiar = (spec, body) => Object.fromEntries(Object.keys(spec).filter(c => body[c] !== undefined).map(c => [c, typeof body[c] === 'string' ? body[c].trim() : body[c]]));
+
+/**
+ * Extrae únicamente los campos definidos en el esquema y recorta espacios de las cadenas de texto.
+ * @param {Record<string, string>} esquema Mapa de campos permitidos para el recurso.
+ * @param {Record<string, unknown>} cuerpo Objeto con los valores enviados por el cliente.
+ * @returns {Record<string, unknown>} Objeto limpio listo para guardar.
+ */
+const limpiar = (esquema, cuerpo) =>
+  Object.fromEntries(
+    Object.keys(esquema)
+      .filter(campo => cuerpo[campo] !== undefined)
+      .map(campo => [campo, typeof cuerpo[campo] === 'string' ? cuerpo[campo].trim() : cuerpo[campo]])
+  );
 
 /* ===== Sesión de administrador (el visitante solo puede consultar) ===== */
-const tokens = new Set();
-const USUARIO = process.env.ADMIN_USER || 'admin', CLAVE = process.env.ADMIN_PASS || 'valdesia2026';
-const admin = (req, res, next) => tokens.has((req.headers.authorization || '').replace('Bearer ', ''))
-  ? next() : res.status(401).json({ error: 'Se requiere iniciar sesión como administrador' });
+
+/** Conjunto de tokens Bearer activos en memoria para administradores autenticados. */
+const tokensSesion = new Set();
+const USUARIO_ADMIN = process.env.ADMIN_USER || 'admin';
+const CLAVE_ADMIN = process.env.ADMIN_PASS || 'valdesia2026';
+
+/**
+ * Middleware que exige un token Bearer válido en la cabecera `Authorization`.
+ * @param {import('express').Request} solicitud Solicitud HTTP entrante.
+ * @param {import('express').Response} respuesta Respuesta HTTP saliente.
+ * @param {import('express').NextFunction} siguiente Siguiente middleware o manejador.
+ */
+const verificarAdmin = (solicitud, respuesta, siguiente) =>
+  tokensSesion.has((solicitud.headers.authorization || '').replace('Bearer ', ''))
+    ? siguiente()
+    : respuesta.status(401).json({ error: 'Se requiere iniciar sesión como administrador' });
 
 /* ===== Fábrica de recursos REST ===== */
-function recurso(nombre, lista, spec) {
-  const r = express.Router();
-  const buscar = id => lista.find(x => x.id === Number(id));
 
-  r.get('/', (req, res) => {
-    let out = lista;
-    const { zonaId, q } = req.query;
-    if (zonaId !== undefined) out = out.filter(x => x.zonaId === Number(zonaId));
-    if (q) out = out.filter(x => JSON.stringify(x).toLowerCase().includes(String(q).toLowerCase()));
-    res.json({ total: out.length, datos: out });
-  });
-  r.get('/:id', (req, res) => {
-    const item = buscar(req.params.id);
-    if (!item) return res.status(404).json({ error: `${nombre} no encontrado` });
-    res.json(item);
-  });
-  if (!spec) return r; // recurso de solo lectura
+/**
+ * Genera un enrutador Express con operaciones REST para un recurso en memoria.
+ * Si `esquema` es `null`, solo habilita las rutas de lectura (`GET /` y `GET /:id`).
+ * @param {string} nombre Nombre singular del recurso para mensajes de error (ej. `'Cultivo'`).
+ * @param {Array<Record<string, unknown>>} lista Arreglo en memoria que almacena los registros.
+ * @param {Record<string, string> | null} esquema Definición de campos editables o `null` para solo lectura.
+ * @returns {import('express').Router} Enrutador configurado.
+ */
+function recurso(nombre, lista, esquema) {
+  const enrutador = express.Router();
+  const buscar = id => lista.find(elemento => elemento.id === Number(id));
 
-  r.post('/', admin, (req, res) => {
-    const errores = validar(spec, req.body, false);
-    if (errores.length) return res.status(400).json({ error: 'Datos inválidos', detalles: errores });
-    const item = { id: Math.max(0, ...lista.map(x => x.id)) + 1, ...limpiar(spec, req.body) };
-    lista.push(item);
-    guardarDatos();
-    res.status(201).json(item);
+  // Listar elementos con filtros opcionales por zonaId y búsqueda de texto libre (?q=).
+  enrutador.get('/', (solicitud, respuesta) => {
+    let resultado = lista;
+    const { zonaId, q: consulta } = solicitud.query;
+    if (zonaId !== undefined) resultado = resultado.filter(elemento => elemento.zonaId === Number(zonaId));
+    if (consulta) {
+      const textoBuscado = String(consulta).toLowerCase();
+      resultado = resultado.filter(elemento => JSON.stringify(elemento).toLowerCase().includes(textoBuscado));
+    }
+    respuesta.json({ total: resultado.length, datos: resultado });
   });
-  r.patch('/:id', admin, (req, res) => {
-    const item = buscar(req.params.id);
-    if (!item) return res.status(404).json({ error: `${nombre} no encontrado` });
-    const errores = validar(spec, req.body, true);
-    if (errores.length) return res.status(400).json({ error: 'Datos inválidos', detalles: errores });
-    Object.assign(item, limpiar(spec, req.body));
-    guardarDatos();
-    res.json(item);
+
+  // Obtener un elemento puntual por su identificador numérico.
+  enrutador.get('/:id', (solicitud, respuesta) => {
+    const elemento = buscar(solicitud.params.id);
+    if (!elemento) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+    respuesta.json(elemento);
   });
-  r.delete('/:id', admin, (req, res) => {
-    const i = lista.findIndex(x => x.id === Number(req.params.id));
-    if (i === -1) return res.status(404).json({ error: `${nombre} no encontrado` });
-    lista.splice(i, 1);
+
+  // Los recursos de solo lectura (como zonas) terminan aquí.
+  if (!esquema) return enrutador;
+
+  // Crear un nuevo elemento (requiere sesión de administrador).
+  enrutador.post('/', verificarAdmin, (solicitud, respuesta) => {
+    const errores = validar(esquema, solicitud.body, false);
+    if (errores.length) return respuesta.status(400).json({ error: 'Datos inválidos', detalles: errores });
+    const nuevoElemento = {
+      id: Math.max(0, ...lista.map(elemento => elemento.id)) + 1,
+      ...limpiar(esquema, solicitud.body)
+    };
+    lista.push(nuevoElemento);
     guardarDatos();
-    res.status(204).end();
+    respuesta.status(201).json(nuevoElemento);
   });
-  return r;
+
+  // Actualizar parcialmente un elemento existente (requiere sesión de administrador).
+  enrutador.patch('/:id', verificarAdmin, (solicitud, respuesta) => {
+    const elemento = buscar(solicitud.params.id);
+    if (!elemento) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+    const errores = validar(esquema, solicitud.body, true);
+    if (errores.length) return respuesta.status(400).json({ error: 'Datos inválidos', detalles: errores });
+    Object.assign(elemento, limpiar(esquema, solicitud.body));
+    guardarDatos();
+    respuesta.json(elemento);
+  });
+
+  // Eliminar un elemento por id (requiere sesión de administrador).
+  enrutador.delete('/:id', verificarAdmin, (solicitud, respuesta) => {
+    const indice = lista.findIndex(elemento => elemento.id === Number(solicitud.params.id));
+    if (indice === -1) return respuesta.status(404).json({ error: `${nombre} no encontrado` });
+    lista.splice(indice, 1);
+    guardarDatos();
+    respuesta.status(204).end();
+  });
+
+  return enrutador;
 }
 
-app.get('/api/salud', (req, res) => res.json({ estado: 'ok', hora: new Date().toISOString() }));
-app.post('/api/login', (req, res) => {
-  const { usuario, clave } = req.body || {};
-  if (usuario !== USUARIO || clave !== CLAVE) return res.status(401).json({ error: 'Usuario o clave incorrectos' });
-  const token = crypto.randomBytes(24).toString('hex'); tokens.add(token);
-  res.json({ token, rol: 'admin' });
-});
-app.use('/api/zonas', recurso('Zona', zonas, null));
-app.use('/api/cultivos', recurso('Cultivo', cultivos, { nombre: 'texto', variedades: 'texto', comunidades: 'texto', altitud: 'texto', zonaId: 'zona' }));
-app.use('/api/alertas', recurso('Alerta', alertas, { via: 'texto', estado: 'estado', detalle: 'texto', zonaId: 'zona' }));
-app.use('/api/eventos', recurso('Evento', eventos, { titulo: 'texto', lugar: 'texto', descripcion: 'texto', zonaId: 'zona', mesInicio: 'mes', mesFin: 'mes' }));
+/* ===== Endpoints principales de la API ===== */
 
-app.use('/api', (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
-app.use((req, res, next) => (req.method === 'GET' && fs.existsSync(path.join(DIST, 'index.html'))) ? res.sendFile(path.join(DIST, 'index.html')) : next());
-app.use((err, req, res, next) => {
-  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'JSON malformado' });
-  res.status(500).json({ error: 'Error interno del servidor' });
+/** Comprobación rápida de estado del servidor. */
+aplicacion.get('/api/salud', (solicitud, respuesta) =>
+  respuesta.json({ estado: 'ok', hora: new Date().toISOString() })
+);
+
+/** Autenticación de administrador: valida credenciales y emite un token aleatorio de 48 caracteres hex. */
+aplicacion.post('/api/login', (solicitud, respuesta) => {
+  const { usuario, clave } = solicitud.body || {};
+  if (usuario !== USUARIO_ADMIN || clave !== CLAVE_ADMIN) {
+    return respuesta.status(401).json({ error: 'Usuario o clave incorrectos' });
+  }
+  const token = crypto.randomBytes(24).toString('hex');
+  tokensSesion.add(token);
+  respuesta.json({ token, rol: 'admin' });
 });
 
-app.datos = { zonas, cultivos, eventos, alertas };
-module.exports = app;
+aplicacion.use('/api/zonas', recurso('Zona', zonas, null));
+aplicacion.use('/api/cultivos', recurso('Cultivo', cultivos, { nombre: 'texto', variedades: 'texto', comunidades: 'texto', altitud: 'texto', zonaId: 'zona' }));
+aplicacion.use('/api/alertas', recurso('Alerta', alertas, { via: 'texto', estado: 'estado', detalle: 'texto', zonaId: 'zona' }));
+aplicacion.use('/api/eventos', recurso('Evento', eventos, { titulo: 'texto', lugar: 'texto', descripcion: 'texto', zonaId: 'zona', mesInicio: 'mes', mesFin: 'mes' }));
+
+/* ===== Manejo de rutas desconocidas, SPA y errores ===== */
+
+/** Cualquier ruta bajo /api no definida devuelve 404 en formato JSON. */
+aplicacion.use('/api', (solicitud, respuesta) => respuesta.status(404).json({ error: 'Ruta no encontrada' }));
+
+/** Respaldo para peticiones GET fuera de /api: entrega la aplicación React si ya fue compilada. */
+aplicacion.use((solicitud, respuesta, siguiente) =>
+  (solicitud.method === 'GET' && fs.existsSync(path.join(CARPETA_DIST, 'index.html')))
+    ? respuesta.sendFile(path.join(CARPETA_DIST, 'index.html'))
+    : siguiente()
+);
+
+/** Manejador global de errores: detecta JSON malformado (400) o fallos internos (500). */
+aplicacion.use((error, solicitud, respuesta, siguiente) => {
+  if (error.type === 'entity.parse.failed') return respuesta.status(400).json({ error: 'JSON malformado' });
+  respuesta.status(500).json({ error: 'Error interno del servidor' });
+});
+
+aplicacion.datos = { zonas, cultivos, eventos, alertas };
+module.exports = aplicacion;
+
 if (require.main === module) {
-  const PORT = process.env.PORT || 3000;
-  app.listen(PORT, () => console.log(`Cosecha Ruta en http://localhost:${PORT}`));
+  const PUERTO = process.env.PORT || 3000;
+  aplicacion.listen(PUERTO, () => console.log(`Cosecha Ruta en http://localhost:${PUERTO}`));
 }
